@@ -1,6 +1,6 @@
 # Teacher-Student Locomotion on Unitree Go2: Baseline vs RMA vs CTS
 
-Can a quadruped learn to sense changes in friction, mass or motor strength from its joint history alone? This project trains three locomotion policies in Isaac Lab under the same rewards and domain randomization, then tests them on dynamics they never saw and in a second simulator, MuJoCo.
+Can a quadruped learn to sense changes in friction, mass or motor strength from its joint history alone? This project trains three locomotion policies in Isaac Lab under the same rewards and domain randomization, then tests them outside the training range and in a second simulator, MuJoCo.
 
 Individual course project (FRA 503 Deep Reinforcement Learning, FIBO, KMUTT, April to June 2026). I implemented the methods by following [RMA (Kumar et al., RSS 2021)](https://arxiv.org/abs/2107.04034) and [CTS (Wang et al., 2024)](https://arxiv.org/abs/2405.10830). Simulation only.
 
@@ -8,9 +8,18 @@ Individual course project (FRA 503 Deep Reinforcement Learning, FIBO, KMUTT, Apr
 
 ## Main findings
 
-1. **CTS was the most robust in the training simulator.** With pushes and randomization twice as wide as in training, it survived 86.7% of episodes, against 73.3% for the baseline and 23.3% for RMA.
+1. **CTS had the highest survival with pushes in the training simulator.** With randomization twice as wide as in training, it survived 86.7% of episodes, against 73.3% for the baseline and 23.3% for RMA.
 2. **That advantage did not carry over to MuJoCo.** At 2× randomization the plain baseline survived 90.0% and CTS 73.3%.
 3. **Survival alone can mislead.** RMA "survived" every MuJoCo episode because it stood almost still. Its velocity error was 0.50 m/s for a 0.5 m/s command.
+
+## Problem
+
+In simulation, a policy can be given the true friction, mass and motor strength. On a robot it can't. Teacher-student methods train a teacher that sees these privileged values, and a student that must estimate them from its own sensing history. I wanted to know whether that extra machinery beats a plain policy trained with the same randomization, once the dynamics go beyond the training range or the simulator changes.
+
+## Scope
+
+- **Included:** one robot (Go2), flat ground, three methods with the same rewards and randomization, two simulators, with and without pushes in Isaac Lab.
+- **Not included:** real-robot tests, repeated training seeds, or a tuned reproduction of the RMA and CTS papers. The weak RMA result describes my implementation, not the published method.
 
 ## Methods
 
@@ -31,7 +40,9 @@ All policies were trained for 25,000 PPO iterations and transferred without fine
 | Isaac Lab without pushes, survival 1× / 2× (%) | **100 / 93.3** | 100 / 60.0 | 100 / 86.7 |
 | MuJoCo without pushes, survival 1× / 2× (%) | **100 / 90.0** | 100 / 100 (standing still) | 100 / 73.3 |
 
-These are the results of my final course presentation (May 25, 2026). The MuJoCo row is in [`sim2sim_report_v2_matched.txt`](results/sim2sim_report_v2_matched.txt) (30 episodes per condition). Other tables, figures and logs in `results/` and `logs/` come from other training runs or test conditions, so their numbers differ. Differences of a few episodes should not be over-read.
+These are the results of my final course presentation (May 25, 2026). The MuJoCo row is in [`sim2sim_report_v2_matched.txt`](results/sim2sim_report_v2_matched.txt) (30 episodes per condition). Other tables, figures and logs in `results/` and `logs/` come from other training runs or test conditions, so their numbers differ.
+
+**How sure are these numbers?** With 30 episodes, one episode is worth 3.3 points. CTS against the baseline at 2× is 26 against 22 episodes in Isaac Lab, and 22 against 27 in MuJoCo. Neither gap is statistically significant (Fisher's exact test, p = 0.33 and p = 0.18). RMA's drop at 2× with pushes is clear (7 of 30, p < 0.001 against the baseline). Each method has one trained policy here, so differences between training seeds are not measured.
 
 ## Code guide
 
@@ -83,6 +94,18 @@ python scripts/sim2sim/sim2sim_go2.py --method cts \
 ```
 
 For RMA, also pass the adaptation module to the Isaac Lab evaluation with `--adapt_module`.
+
+## Open question
+
+These results do not show why CTS lost its advantage in MuJoCo. Measuring how well the student recovers the teacher's latent there would tell whether the estimator or the policy is at fault. I did not run that test in this project.
+
+## References
+
+1. A. Kumar, Z. Fu, D. Pathak, J. Malik. [RMA: Rapid Motor Adaptation for Legged Robots](https://arxiv.org/abs/2107.04034). RSS 2021.
+2. H. Wang et al. [CTS: Concurrent Teacher-Student Reinforcement Learning for Legged Locomotion](https://arxiv.org/abs/2405.10830). 2024.
+3. J. Schulman et al. [Proximal Policy Optimization Algorithms](https://arxiv.org/abs/1707.06347). 2017.
+4. J. Tobin et al. [Domain Randomization for Transferring Deep Neural Networks from Simulation to the Real World](https://arxiv.org/abs/1703.06907). 2017.
+5. M. Mittal et al. [Orbit: A Unified Simulation Framework for Interactive Robot Learning Environments](https://arxiv.org/abs/2301.04195). 2023. The basis of Isaac Lab.
 
 ## License
 
