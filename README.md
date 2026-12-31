@@ -1,4 +1,4 @@
-# Teacher-Student Locomotion on Unitree Go2: Baseline vs RMA vs CTS
+# Teacher-Student Locomotion on Unitree Go2: RMA and CTS Against a PPO Baseline
 
 Can a quadruped learn to sense changes in friction, mass or motor strength from its joint history alone? This project trains three locomotion policies in Isaac Lab under the same rewards and domain randomization, then tests them outside the training range and in a second simulator, MuJoCo.
 
@@ -28,6 +28,33 @@ In simulation, a policy can be given the true friction, mass and motor strength.
 | **Baseline** | Current joint and body sensing (37 values) | PPO |
 | **RMA** | Current sensing plus a latent estimated from history | Two stages: a teacher learns with 26 privileged physics values, then a separate module learns to estimate the teacher's latent from history |
 | **CTS** | Current sensing plus a latent estimated from 50 steps of history | One stage: teacher (75% of environments) and student (25%) train together and share one policy |
+
+**CTS in one picture.** During training the teacher reads the true physics, and the student learns to produce the same 8-value summary from joint history. On deployment only the student path is used.
+
+```mermaid
+flowchart LR
+    P["26 privileged values<br/>friction, mass, motor strength"] --> TE["Teacher encoder<br/>MLP"]
+    H["50 steps of history<br/>37 values each"] --> SE["Student encoder<br/>1D CNN"]
+    TE --> ZT["Teacher latent, 8 values"]
+    SE --> ZS["Student latent, 8 values"]
+    ZS -.->|"trained to match"| ZT
+    ZT -->|"75% of environments"| PI["Shared policy"]
+    ZS -->|"25% of environments,<br/>and deployment"| PI
+    O["Current sensing<br/>37 values"] --> PI
+    PI --> A["12 joint targets"]
+```
+
+**What was randomized**
+
+| | Training range (1×) | Test range (2×) |
+|---|---|---|
+| Friction | 0.30 to 1.70 | 0.01 to 2.40 |
+| Base mass | ×0.85 to 1.15 | ×0.70 to 1.30 |
+| Base inertia | ×0.70 to 1.30 | ×0.40 to 1.60 |
+| Center of mass offset | ±0.08 m | ±0.16 m |
+| Motor stiffness (Kp) | ×0.70 to 1.30 | ×0.40 to 1.60 |
+| Motor damping (Kd) | ×0.65 to 1.35 | ×0.30 to 1.70 |
+| Action delay | 0 to 30 ms | 0 to 45 ms |
 
 ## Results
 
@@ -60,8 +87,8 @@ These are the results of my final course presentation (May 25, 2026). The MuJoCo
 Install [Isaac Lab](https://isaac-sim.github.io/IsaacLab/) 2.x, then:
 
 ```bash
-git clone https://github.com/BhumipatNgamphueak/cts_rma_project.git
-cd cts_rma_project
+git clone https://github.com/BhumipatNgamphueak/cts_rma_project.git teacher-student-go2
+cd teacher-student-go2
 conda activate env_isaaclab
 export ISAACLAB=/path/to/IsaacLab/isaaclab.sh
 
