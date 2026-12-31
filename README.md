@@ -9,8 +9,8 @@ Individual course project (FRA 503 Deep Reinforcement Learning, FIBO, KMUTT, Apr
 ## Main findings
 
 1. **CTS had the highest survival with pushes in the training simulator.** With randomization twice as wide as in training, it survived 86.7% of episodes, against 73.3% for the baseline and 23.3% for RMA.
-2. **That advantage did not carry over to MuJoCo.** At 2× randomization the plain baseline survived 90.0% and CTS 73.3%.
-3. **Survival alone can mislead.** RMA "survived" every MuJoCo episode because it stood almost still. Its velocity error was 0.50 m/s for a 0.5 m/s command.
+2. **That advantage did not carry over to MuJoCo.** At 2× randomization the plain baseline survived 90.0% and CTS 73.3%. CTS still walked further (8.2 m against 6.0 m at 1×), but with jerkier actions and more foot slip.
+3. **Survival alone can mislead.** RMA "survived" every MuJoCo episode because it stood almost still: 0.01 m of forward motion in 20 s, where 10 m was commanded.
 
 ## Problem
 
@@ -29,20 +29,49 @@ In simulation, a policy can be given the true friction, mass and motor strength.
 | **RMA** | Current sensing plus a latent estimated from history | Two stages: a teacher learns with 26 privileged physics values, then a separate module learns to estimate the teacher's latent from history |
 | **CTS** | Current sensing plus a latent estimated from 50 steps of history | One stage: teacher (75% of environments) and student (25%) train together and share one policy |
 
-**CTS in one picture.** During training the teacher reads the true physics, and the student learns to produce the same 8-value summary from joint history. On deployment only the student path is used.
+The baseline's actor and critic, the shared policy and both critics are MLPs with 512, 256 and 128 units. The 37 values are joint positions (12), joint velocities (12), body angular velocity (3), gravity direction (3), velocity command (3) and foot contacts (4). The 26 privileged values are 16 about the dynamics (friction, restitution, mass, center of mass, inertia, motor gains, delay) and 10 about contact forces, contacts and joint torques.
+
+### CTS architecture
+
+Teacher and student train at the same time. PPO updates the teacher encoder, the policy and the critic. The student encoder learns only by matching the teacher's latent, with no gradient flowing back to the teacher.
 
 ```mermaid
 flowchart LR
-    P["26 privileged values<br/>friction, mass, motor strength"] --> TE["Teacher encoder<br/>MLP"]
-    H["50 steps of history<br/>37 values each"] --> SE["Student encoder<br/>1D CNN"]
-    TE --> ZT["Teacher latent, 8 values"]
-    SE --> ZS["Student latent, 8 values"]
-    ZS -.->|"trained to match"| ZT
+    P["26 privileged values"] --> TE["Teacher encoder<br/>MLP 256, 128"]
+    H["50 steps of history<br/>37 values each"] --> SE["Student encoder<br/>1D CNN, 3 layers"]
+    O["Current sensing<br/>37 values"] --> PI
+    O --> CV
+    TE --> ZT["Teacher latent<br/>8 values"]
+    SE --> ZS["Student latent<br/>8 values"]
     ZT -->|"75% of environments"| PI["Shared policy"]
     ZS -->|"25% of environments,<br/>and deployment"| PI
-    O["Current sensing<br/>37 values"] --> PI
-    PI --> A["12 joint targets"]
+    ZT --> CV["Critic<br/>training only"]
+    ZS -.->|"MSE loss, updates<br/>only the student"| ZT
+    PI --> A["12 joint targets, 50 Hz"]
+    CV -.->|"PPO"| PI
 ```
+
+### RMA architecture
+
+The two stages run one after the other. The policy is frozen in stage 2.
+
+```mermaid
+flowchart LR
+    subgraph S1["Stage 1: PPO"]
+        direction LR
+        P1["26 privileged values"] --> EN["Encoder<br/>MLP 256, 128"] --> Z["Latent z<br/>8 values"] --> PO["Policy"]
+        O1["Current sensing"] --> PO
+    end
+    subgraph S2["Stage 2: supervised learning"]
+        direction LR
+        H2["50 steps of<br/>sensing and actions"] --> AD["Adaptation module<br/>MLP and 1D CNN"] --> ZH["Estimated latent"]
+    end
+    ZH -.->|"MSE loss"| Z
+    ZH -->|"replaces z<br/>at deployment"| PO
+    PO --> A["12 joint targets, 50 Hz"]
+```
+
+**How this differs from the CTS paper.** The paper splits the environments evenly between teacher and student, uses MLP encoders and a 32-value normalized latent, and tests on real robots. I used a 75/25 split, a 1D CNN student encoder and an 8-value latent, in simulation. My results therefore do not test the published method as it was designed.
 
 **What was randomized**
 
@@ -56,20 +85,95 @@ flowchart LR
 | Motor damping (Kd) | ×0.65 to 1.35 | ×0.30 to 1.70 |
 | Action delay | 0 to 30 ms | 0 to 45 ms |
 
+## Experiment setup
+
+- **Training:** 25,000 PPO iterations per method, at 50 Hz control, with the same rewards and randomization. RMA then trains its adaptation module.
+- **Tests:** 30 episodes per condition, no fine-tuning. "1×" is the training randomization and "2×" is twice as wide.
+- **Commands differ between simulators.** MuJoCo commands a steady 0.5 m/s forward for 20 s. The Isaac Lab script draws random commands from the range used at the start of training (up to 0.3 m/s forward and 0.2 m/s sideways). Compare methods within a simulator, not distances or velocity errors between simulators.
+
+| Metric | Definition |
+|---|---|
+| Survival | Share of episodes that reach the time limit without a fall |
+| Velocity error | Length of the difference between commanded and actual horizontal velocity, averaged over the episode |
+| Forward distance | Distance covered in the commanded direction |
+| Reward | Sum of the training reward over the episode |
+| Action smoothness | Squared second difference of the actions, ‖aₜ − 2aₜ₋₁ + aₜ₋₂‖². Lower is smoother |
+| Foot slip | Foot speed at the moment of touchdown |
+| Gait adherence | 1 for a perfect trot, near 0 for none |
+
 ## Results
 
-All policies were trained for 25,000 PPO iterations and transferred without fine-tuning. "1×" is the training randomization and "2×" is twice as wide.
+### Main comparison
 
-| | Baseline | RMA | CTS |
+Each cell shows 1× / 2× randomization.
+
+| | Survival (%) | Velocity error (m/s) | Forward distance (m) | Reward |
+|---|---:|---:|---:|---:|
+| **Isaac Lab, with pushes** | | | | |
+| Baseline | 100 / 73.3 | 0.144 / 0.239 | 1.46 / 0.42 | 2571 / 1800 |
+| RMA | 80.0 / 23.3 | 0.201 / 0.259 | 0.04 / 0.08 | 1774 / 714 |
+| CTS | **100 / 86.7** | **0.130 / 0.157** | **2.57 / 1.85** | **2630 / 2311** |
+| **Isaac Lab, without pushes** | | | | |
+| Baseline | **100 / 93.3** | 0.131 / **0.146** | 1.71 / **1.38** | 2604 / **2276** |
+| RMA | 100 / 60.0 | 0.186 / 0.258 | 0.05 / 0.04 | 2202 / 935 |
+| CTS | 100 / 86.7 | **0.110** / 0.156 | **2.68** / 1.16 | **2686** / 2202 |
+| **MuJoCo, without pushes** | | | | |
+| Baseline | **100 / 90.0** | 0.222 / 0.351 | 6.01 / 3.20 | **2350** / 1743 |
+| RMA (stands still) | 100 / 100 | 0.500 / 0.500 | 0.01 / 0.00 | 2137 / 1827 |
+| CTS | 100 / 73.3 | **0.177 / 0.327** | **8.21 / 4.19** | 1930 / 1109 |
+
+RMA is left out of the bold marks in MuJoCo because it does not walk. It barely moves in Isaac Lab either, so its survival never shows locomotion.
+
+### Why CTS earns less reward in MuJoCo
+
+CTS follows the command at least as well as the baseline there and travels further at 1× (8.21 ± 2.22 m against 6.01 ± 3.49 m). It pays for that with rougher motion:
+
+| MuJoCo, 1× / 2× | Baseline | CTS |
+|---|---:|---:|
+| Action smoothness (lower is better) | **0.48 / 0.73** | 1.36 / 2.21 |
+| Foot slip (m/s, lower is better) | **1.26 / 1.42** | 1.97 / 1.98 |
+| Joint torque variance (N²m², lower is better) | **9.7 / 12.4** | 18.2 / 21.9 |
+| Gait adherence (higher is better) | **0.32 / 0.27** | 0.20 / 0.21 |
+
+So the ranking depends on the metric: the baseline is safer and smoother, and CTS makes more progress.
+
+### Learning curves
+
+![Training reward of the three methods, and of CTS with less privileged information](docs/learning_curves.png)
+
+*Smoothed over 200 iterations, one run per curve. The final 100 iterations average 2106 for CTS, 2020 for the baseline and 1998 for the RMA teacher. Drops may come from the curriculum, which widens the velocity commands as the policy improves. Data: [`results/learning_curves/`](results/learning_curves).*
+
+All three training runs end at a similar reward, so none of the policies failed to train with PPO. The RMA curve covers only its teacher. It comes from a run on May 18, 2026. The baseline and CTS runs are from May 10.
+
+### Ablation: what should the teacher see?
+
+CTS trained with only part of the privileged information. This is a separate, earlier evaluation with 10 s episodes, so its numbers differ from the main table. Success means surviving with a velocity error under 0.3 m/s.
+
+| 1× / 2× randomization | All 26 values | 16 dynamics values | 10 contact and torque values |
 |---|---:|---:|---:|
-| Isaac Lab with pushes, survival 1× / 2× (%) | 100 / 73.3 | 80.0 / 23.3 | **100 / 86.7** |
-| Isaac Lab with pushes, velocity error 1× / 2× (m/s) | 0.144 / 0.239 | 0.201 / 0.259 | **0.130 / 0.157** |
-| Isaac Lab without pushes, survival 1× / 2× (%) | **100 / 93.3** | 100 / 60.0 | 100 / 86.7 |
-| MuJoCo without pushes, survival 1× / 2× (%) | **100 / 90.0** | 100 / 100 (standing still) | 100 / 73.3 |
+| Isaac Lab, success (%) | **100 / 100** | 100 / 90 | 90 / 80 |
+| Isaac Lab, velocity error (m/s) | **0.124 / 0.169** | 0.151 / 0.221 | 0.152 / 0.228 |
+| MuJoCo, survival (%) | 100 / 77 | **100 / 90** | 100 / 87 |
+| MuJoCo, success (%) | **97 / 53** | 60 / 43 | 53 / 33 |
+| MuJoCo, velocity error (m/s) | **0.178 / 0.302** | 0.306 / 0.349 | 0.274 / 0.343 |
 
-These are the results of my final course presentation (May 25, 2026). The MuJoCo row is in [`sim2sim_report_v2_matched.txt`](results/sim2sim_report_v2_matched.txt) (30 episodes per condition). Other tables, figures and logs in `results/` and `logs/` come from other training runs or test conditions, so their numbers differ.
+The full set gives the best tracking everywhere. In MuJoCo at 2× the smaller sets survive more often but succeed less often, the same pattern as RMA: surviving is not the same as following the command. Source: [`go2_cts_priv_ablation_table.md`](results/go2_cts_priv_ablation_table.md).
 
-**How sure are these numbers?** With 30 episodes, one episode is worth 3.3 points. CTS against the baseline at 2× is 26 against 22 episodes in Isaac Lab, and 22 against 27 in MuJoCo. Neither gap is statistically significant (Fisher's exact test, p = 0.33 and p = 0.18). RMA's drop at 2× with pushes is clear (7 of 30, p < 0.001 against the baseline). Each method has one trained policy here, so differences between training seeds are not measured.
+### Why RMA is weak here
+
+The evidence points to stage 2, the estimate of the latent:
+
+- **The adaptation module hardly learned.** Its loss fell only from 0.98 to 0.94 ([figure](results/figures/fig_go2_rma_phase2_loss.png)). The target is scaled to unit variance, so always predicting the average would score about 1. The module recovered very little of the teacher's latent.
+- **The teacher works and the student does not.** In an earlier Isaac Lab evaluation on rough ground with disturbances, the RMA teacher succeeded in 100% / 82% of episodes (1× / 2×) and the student in 64% / 38% ([table](results/go2_results_table.md)).
+
+The teacher also fails in MuJoCo (0% / 3% success), so better estimation alone would not fix the transfer. This describes my implementation, not the published method.
+
+### Where the numbers come from, and how sure they are
+
+- **Sources:** the main table is from my final course presentation (May 25, 2026). The MuJoCo rows are also in [`sim2sim_report_v2_matched.txt`](results/sim2sim_report_v2_matched.txt). The repository has no log for the Isaac Lab rows. Other files in `results/` and `logs/` come from other runs or test conditions.
+- **Survival:** with 30 episodes, one episode is worth 3.3 points. CTS against the baseline at 2× is 26 against 22 episodes in Isaac Lab with pushes, and 22 against 27 in MuJoCo. Neither gap is statistically significant (Fisher's exact test, p = 0.33 and p = 0.18). RMA's drop at 2× with pushes is clear (7 of 30, p < 0.001 against the baseline).
+- **Tracking in MuJoCo:** CTS's lower velocity error is within the noise (0.177 ± 0.062 against 0.222 ± 0.159 m/s at 1×, mean ± standard deviation). Its rougher actions and higher foot slip are clearly larger than the spread at 1×.
+- **Training seeds:** each method has one trained policy here, so differences between seeds are not measured.
 
 ## Code guide
 
@@ -129,10 +233,12 @@ These results do not show why CTS lost its advantage in MuJoCo. Measuring how we
 ## References
 
 1. A. Kumar, Z. Fu, D. Pathak, J. Malik. [RMA: Rapid Motor Adaptation for Legged Robots](https://arxiv.org/abs/2107.04034). RSS 2021.
-2. H. Wang et al. [CTS: Concurrent Teacher-Student Reinforcement Learning for Legged Locomotion](https://arxiv.org/abs/2405.10830). 2024.
-3. J. Schulman et al. [Proximal Policy Optimization Algorithms](https://arxiv.org/abs/1707.06347). 2017.
-4. J. Tobin et al. [Domain Randomization for Transferring Deep Neural Networks from Simulation to the Real World](https://arxiv.org/abs/1703.06907). 2017.
-5. M. Mittal et al. [Orbit: A Unified Simulation Framework for Interactive Robot Learning Environments](https://arxiv.org/abs/2301.04195). 2023. The basis of Isaac Lab.
+2. H. Wang, H. Luo, W. Zhang, H. Chen. [CTS: Concurrent Teacher-Student Reinforcement Learning for Legged Locomotion](https://arxiv.org/abs/2405.10830). arXiv 2024.
+3. J. Schulman, F. Wolski, P. Dhariwal, A. Radford, O. Klimov. [Proximal Policy Optimization Algorithms](https://arxiv.org/abs/1707.06347). arXiv 2017.
+4. J. Tobin, R. Fong, A. Ray, J. Schneider, W. Zaremba, P. Abbeel. [Domain Randomization for Transferring Deep Neural Networks from Simulation to the Real World](https://arxiv.org/abs/1703.06907). arXiv 2017.
+5. M. Mittal et al. [Isaac Lab: A GPU-Accelerated Simulation Framework for Multi-Modal Robot Learning](https://arxiv.org/abs/2511.04831). arXiv 2025. The training simulator framework.
+
+**Software:** [Isaac Lab](https://github.com/isaac-sim/IsaacLab), [RSL-RL](https://github.com/leggedrobotics/rsl_rl), [MuJoCo](https://github.com/google-deepmind/mujoco) and [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie).
 
 ## License
 
