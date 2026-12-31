@@ -1,25 +1,26 @@
 # Teacher-Student Locomotion on Unitree Go2: RMA and CTS Against a PPO Baseline
 
-Can a quadruped learn to sense changes in friction, mass or motor strength from its joint history alone? This project trains three locomotion policies in Isaac Lab under the same rewards and domain randomization, then tests them outside the training range and in a second simulator, MuJoCo.
+Can a robot dog sense a change in friction, mass or motor strength from its joint history alone? I trained three walking policies in Isaac Lab, then tested them outside their training range and in a second simulator, MuJoCo.
 
 Individual course project (FRA 503 Deep Reinforcement Learning, FIBO, KMUTT, April to June 2026). I implemented the methods by following [RMA (Kumar et al., RSS 2021)](https://arxiv.org/abs/2107.04034) and [CTS (Wang et al., 2024)](https://arxiv.org/abs/2405.10830). Simulation only.
 
 ![Survival of the three policies in Isaac Lab and MuJoCo](docs/survival_summary.png)
 
-## Main findings
+**Jump to:** [Problem](#problem) · [Methods](#methods) · [Results](#results) · [Limits](#limits) · [Code](#code-guide) · [Run it](#run-it) · [References](#references)
 
-1. **CTS had the highest survival with pushes in the training simulator.** With randomization twice as wide as in training, it survived 86.7% of episodes, against 73.3% for the baseline and 23.3% for RMA.
-2. **That advantage did not carry over to MuJoCo.** At 2× randomization the plain baseline survived 90.0% and CTS 73.3%. CTS still walked further (8.2 m against 6.0 m at 1×), but with jerkier actions and more foot slip.
-3. **Survival alone can mislead.** RMA "survived" every MuJoCo episode because it stood almost still: 0.01 m of forward motion in 20 s, where 10 m was commanded.
+## In short
+
+- **Compared:** a plain PPO policy (baseline) with two teacher-student methods, RMA and CTS, under the same rewards and randomization.
+- **In the training simulator, CTS survived most often under pushes:** 86.7% of episodes, against 73.3% for the baseline and 23.3% for RMA, with physics randomized twice as widely as in training (2×).
+- **In MuJoCo the order reversed:** the baseline survived 90.0% and CTS 73.3% at 2×. CTS still walked further, but less smoothly.
+- **Survival alone can mislead:** RMA "survived" every MuJoCo episode because it stood almost still.
+- **Not proven:** with 30 episodes per test, neither gap between CTS and the baseline is statistically significant.
 
 ## Problem
 
 In simulation, a policy can be given the true friction, mass and motor strength. On a robot it can't. Teacher-student methods train a teacher that sees these privileged values, and a student that must estimate them from its own sensing history. I wanted to know whether that extra machinery beats a plain policy trained with the same randomization, once the dynamics go beyond the training range or the simulator changes.
 
-## Scope
-
-- **Included:** one robot (Go2), flat ground, three methods with the same rewards and randomization, two simulators, with and without pushes in Isaac Lab.
-- **Not included:** real-robot tests, repeated training seeds, or a tuned reproduction of the RMA and CTS papers. The weak RMA result describes my implementation, not the published method.
+**Scope:** one robot (Go2) on flat ground, three methods, two simulators. There are no real-robot tests and no repeated training seeds. RMA and CTS are my own versions, not tuned reproductions of the papers.
 
 ## Methods
 
@@ -28,8 +29,6 @@ In simulation, a policy can be given the true friction, mass and motor strength.
 | **Baseline** | Current joint and body sensing (37 values) | PPO |
 | **RMA** | Current sensing plus a latent estimated from history | Two stages: a teacher learns with 26 privileged physics values, then a separate module learns to estimate the teacher's latent from history |
 | **CTS** | Current sensing plus a latent estimated from 50 steps of history | One stage: teacher (75% of environments) and student (25%) train together and share one policy |
-
-The baseline's actor and critic, the shared policy and both critics are MLPs with 512, 256 and 128 units. The 37 values are joint positions (12), joint velocities (12), body angular velocity (3), gravity direction (3), velocity command (3) and foot contacts (4). The 26 privileged values are 16 about the dynamics (friction, restitution, mass, center of mass, inertia, motor gains, delay) and 10 about contact forces, contacts and joint torques.
 
 ### CTS architecture
 
@@ -71,39 +70,41 @@ flowchart LR
     PO --> A["12 joint targets, 50 Hz"]
 ```
 
-**How this differs from the CTS paper.** The paper splits the environments evenly between teacher and student, uses MLP encoders and a 32-value normalized latent, and tests on real robots. I used a 75/25 split, a 1D CNN student encoder and an 8-value latent, in simulation. My results therefore do not test the published method as it was designed.
+<details>
+<summary><b>Network sizes and the exact inputs</b></summary>
 
-**What was randomized**
+The baseline's actor and critic, the shared policy and both critics are MLPs with 512, 256 and 128 units. The 37 values are joint positions (12), joint velocities (12), body angular velocity (3), gravity direction (3), velocity command (3) and foot contacts (4). The 26 privileged values are 16 about the dynamics (friction, restitution, mass, center of mass, inertia, motor gains, delay) and 10 about contact forces, contacts and joint torques.
 
-| | Training range (1×) | Test range (2×) |
-|---|---|---|
-| Friction | 0.30 to 1.70 | 0.01 to 2.40 |
-| Base mass | ×0.85 to 1.15 | ×0.70 to 1.30 |
-| Base inertia | ×0.70 to 1.30 | ×0.40 to 1.60 |
-| Center of mass offset | ±0.08 m | ±0.16 m |
-| Motor stiffness (Kp) | ×0.70 to 1.30 | ×0.40 to 1.60 |
-| Motor damping (Kd) | ×0.65 to 1.35 | ×0.30 to 1.70 |
-| Action delay | 0 to 30 ms | 0 to 45 ms |
+</details>
 
-## Experiment setup
+<details>
+<summary><b>How this differs from the CTS paper</b></summary>
 
-- **Training:** 25,000 PPO iterations per method, at 50 Hz control, with the same rewards and randomization. RMA then trains its adaptation module.
-- **Tests:** 30 episodes per condition, no fine-tuning. "1×" is the training randomization and "2×" is twice as wide.
-- **Commands differ between simulators.** MuJoCo commands a steady 0.5 m/s forward for 20 s. The Isaac Lab script draws random commands from the range used at the start of training (up to 0.3 m/s forward and 0.2 m/s sideways). Compare methods within a simulator, not distances or velocity errors between simulators.
+The paper splits the environments evenly between teacher and student, uses MLP encoders and a 32-value normalized latent, and tests on real robots. I used a 75/25 split, a 1D CNN student encoder and an 8-value latent, in simulation. My results therefore do not test the published method as it was designed.
 
-| Metric | Definition |
-|---|---|
-| Survival | Share of episodes that reach the time limit without a fall |
-| Velocity error | Length of the difference between commanded and actual horizontal velocity, averaged over the episode |
-| Forward distance | Distance covered in the commanded direction |
-| Reward | Sum of the training reward over the episode |
-| Action smoothness | Squared second difference of the actions, ‖aₜ − 2aₜ₋₁ + aₜ₋₂‖². Lower is smoother |
-| Foot slip | Foot speed at the moment of touchdown |
-| Gait adherence | 1 for a perfect trot, near 0 for none |
+</details>
 
 ## Results
 
 ### Main comparison
+
+At 2× randomization, 30 episodes per test:
+
+| | Baseline | RMA | CTS |
+|---|---:|---:|---:|
+| **Isaac Lab, with pushes** | | | |
+| Survival | 73.3% | 23.3% | **86.7%** |
+| Velocity error, lower is better | 0.239 m/s | 0.259 m/s | **0.157 m/s** |
+| Forward distance | 0.42 m | 0.08 m | **1.85 m** |
+| **MuJoCo, without pushes** | | | |
+| Survival | **90.0%** | 100% (stands still) | 73.3% |
+| Velocity error, lower is better | 0.351 m/s | 0.500 m/s | **0.327 m/s** |
+| Forward distance | 3.20 m | 0.00 m | **4.19 m** |
+
+The two simulators use different speed commands, so compare methods within a simulator, not between them. RMA is left out of the bold marks in MuJoCo because it does not walk. It barely moves in Isaac Lab either, so its survival never shows locomotion.
+
+<details>
+<summary><b>Full table: 1× and 2×, with and without pushes, and reward</b></summary>
 
 Each cell shows 1× / 2× randomization.
 
@@ -122,11 +123,11 @@ Each cell shows 1× / 2× randomization.
 | RMA (stands still) | 100 / 100 | 0.500 / 0.500 | 0.01 / 0.00 | 2137 / 1827 |
 | CTS | 100 / 73.3 | **0.177 / 0.327** | **8.21 / 4.19** | 1930 / 1109 |
 
-RMA is left out of the bold marks in MuJoCo because it does not walk. It barely moves in Isaac Lab either, so its survival never shows locomotion.
+</details>
 
 ### Why CTS earns less reward in MuJoCo
 
-CTS follows the command at least as well as the baseline there and travels further at 1× (8.21 ± 2.22 m against 6.01 ± 3.49 m). It pays for that with rougher motion:
+CTS travels further at 1× (8.21 ± 2.22 m against 6.01 ± 3.49 m), but its motion is rougher:
 
 | MuJoCo, 1× / 2× | Baseline | CTS |
 |---|---:|---:|
@@ -135,19 +136,11 @@ CTS follows the command at least as well as the baseline there and travels furth
 | Joint torque variance (N²m², lower is better) | **9.7 / 12.4** | 18.2 / 21.9 |
 | Gait adherence (higher is better) | **0.32 / 0.27** | 0.20 / 0.21 |
 
-So the ranking depends on the metric: the baseline is safer and smoother, and CTS makes more progress.
-
-### Learning curves
-
-![Training reward of the three methods, and of CTS with less privileged information](docs/learning_curves.png)
-
-*Smoothed over 200 iterations, one run per curve. The final 100 iterations average 2106 for CTS, 2020 for the baseline and 1998 for the RMA teacher. Drops may come from the curriculum, which widens the velocity commands as the policy improves. Data: [`results/learning_curves/`](results/learning_curves).*
-
-All three training runs end at a similar reward, so none of the policies failed to train with PPO. The RMA curve covers only its teacher. It comes from a run on May 18, 2026. The baseline and CTS runs are from May 10.
+So the ranking depends on the metric: the baseline is safer and smoother, and CTS travels further.
 
 ### Ablation: what should the teacher see?
 
-CTS trained with only part of the privileged information. This is a separate, earlier evaluation with 10 s episodes, so its numbers differ from the main table. Success means surviving with a velocity error under 0.3 m/s.
+I also trained CTS with only part of the privileged information. The full set tracks the command best everywhere. In MuJoCo at 2× the smaller sets survive more often but succeed less often: surviving is not the same as following the command.
 
 | 1× / 2× randomization | All 26 values | 16 dynamics values | 10 contact and torque values |
 |---|---:|---:|---:|
@@ -157,7 +150,7 @@ CTS trained with only part of the privileged information. This is a separate, ea
 | MuJoCo, success (%) | **97 / 53** | 60 / 43 | 53 / 33 |
 | MuJoCo, velocity error (m/s) | **0.178 / 0.302** | 0.306 / 0.349 | 0.274 / 0.343 |
 
-The full set gives the best tracking everywhere. In MuJoCo at 2× the smaller sets survive more often but succeed less often, the same pattern as RMA: surviving is not the same as following the command. Source: [`go2_cts_priv_ablation_table.md`](results/go2_cts_priv_ablation_table.md).
+*Success means surviving with a velocity error under 0.3 m/s. This is a separate, earlier evaluation with 10 s episodes, so its numbers differ from the main table. Source: [`go2_cts_priv_ablation_table.md`](results/go2_cts_priv_ablation_table.md).*
 
 ### Why RMA is weak here
 
@@ -168,12 +161,79 @@ The evidence points to stage 2, the estimate of the latent:
 
 The teacher also fails in MuJoCo (0% / 3% success), so better estimation alone would not fix the transfer. This describes my implementation, not the published method.
 
-### Where the numbers come from, and how sure they are
+### Learning curves
+
+![Training reward of the three methods, and of CTS with less privileged information](docs/learning_curves.png)
+
+All three training runs end at a similar reward, so none of the policies failed to train with PPO. The RMA curve covers only its teacher.
+
+<details>
+<summary><b>Details of the curves</b></summary>
+
+Smoothed over 200 iterations, one run per curve. The final 100 iterations average 2106 for CTS, 2020 for the baseline and 1998 for the RMA teacher. Drops may come from the curriculum, which widens the velocity commands as the policy improves. Data: [`results/learning_curves/`](results/learning_curves).
+
+The RMA curve comes from a run on May 18, 2026. The baseline and CTS runs are from May 10.
+
+</details>
+
+## Limits
+
+- **Small samples:** CTS against the baseline at 2× is 26 against 22 of 30 episodes in Isaac Lab with pushes (p = 0.33), and 22 against 27 in MuJoCo (p = 0.18, Fisher's exact test).
+- **One training run per method,** so differences between training seeds are not measured.
+- **Simulation only,** and RMA and CTS are my versions, so this does not judge the published methods.
+- **No log for part of the main table:** the Isaac Lab rows come from my course slides.
+- **Open question:** I do not know why CTS lost its advantage in MuJoCo. Measuring how well the student recovers the teacher's latent there would show whether the estimator or the policy is at fault. I did not run that test.
+
+<details>
+<summary><b>Sources of the numbers, and statistics</b></summary>
 
 - **Sources:** the main table is from my final course presentation (May 25, 2026). The MuJoCo rows are also in [`sim2sim_report_v2_matched.txt`](results/sim2sim_report_v2_matched.txt). The repository has no log for the Isaac Lab rows. Other files in `results/` and `logs/` come from other runs or test conditions.
 - **Survival:** with 30 episodes, one episode is worth 3.3 points. CTS against the baseline at 2× is 26 against 22 episodes in Isaac Lab with pushes, and 22 against 27 in MuJoCo. Neither gap is statistically significant (Fisher's exact test, p = 0.33 and p = 0.18). RMA's drop at 2× with pushes is clear (7 of 30, p < 0.001 against the baseline).
 - **Tracking in MuJoCo:** CTS's lower velocity error is within the noise (0.177 ± 0.062 against 0.222 ± 0.159 m/s at 1×, mean ± standard deviation). Its rougher actions and higher foot slip are clearly larger than the spread at 1×.
 - **Training seeds:** each method has one trained policy here, so differences between seeds are not measured.
+
+</details>
+
+## Experiment details
+
+<details>
+<summary><b>Training, tests and speed commands</b></summary>
+
+- **Training:** 25,000 PPO iterations per method, at 50 Hz control, with the same rewards and randomization. RMA then trains its adaptation module.
+- **Tests:** 30 episodes per condition, no fine-tuning. "1×" is the training randomization and "2×" is twice as wide.
+- **Commands differ between simulators.** MuJoCo commands a steady 0.5 m/s forward for 20 s. The Isaac Lab script draws random commands from the range used at the start of training (up to 0.3 m/s forward and 0.2 m/s sideways). Compare methods within a simulator, not distances or velocity errors between simulators.
+
+</details>
+
+<details>
+<summary><b>What was randomized</b></summary>
+
+| | Training range (1×) | Test range (2×) |
+|---|---|---|
+| Friction | 0.30 to 1.70 | 0.01 to 2.40 |
+| Base mass | ×0.85 to 1.15 | ×0.70 to 1.30 |
+| Base inertia | ×0.70 to 1.30 | ×0.40 to 1.60 |
+| Center of mass offset | ±0.08 m | ±0.16 m |
+| Motor stiffness (Kp) | ×0.70 to 1.30 | ×0.40 to 1.60 |
+| Motor damping (Kd) | ×0.65 to 1.35 | ×0.30 to 1.70 |
+| Action delay | 0 to 30 ms | 0 to 45 ms |
+
+</details>
+
+<details>
+<summary><b>How each metric is defined</b></summary>
+
+| Metric | Definition |
+|---|---|
+| Survival | Share of episodes that reach the time limit without a fall |
+| Velocity error | Length of the difference between commanded and actual horizontal velocity, averaged over the episode |
+| Forward distance | Distance covered in the commanded direction |
+| Reward | Sum of the training reward over the episode |
+| Action smoothness | Squared second difference of the actions, ‖aₜ − 2aₜ₋₁ + aₜ₋₂‖². Lower is smoother |
+| Foot slip | Foot speed at the moment of touchdown |
+| Gait adherence | 1 for a perfect trot, near 0 for none |
+
+</details>
 
 ## Code guide
 
@@ -225,10 +285,6 @@ python scripts/sim2sim/sim2sim_go2.py --method cts \
 ```
 
 For RMA, also pass the adaptation module to the Isaac Lab evaluation with `--adapt_module`.
-
-## Open question
-
-These results do not show why CTS lost its advantage in MuJoCo. Measuring how well the student recovers the teacher's latent there would tell whether the estimator or the policy is at fault. I did not run that test in this project.
 
 ## References
 
