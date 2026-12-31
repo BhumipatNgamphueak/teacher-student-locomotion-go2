@@ -87,8 +87,8 @@ These are the results of my final course presentation (May 25, 2026). The MuJoCo
 Install [Isaac Lab](https://isaac-sim.github.io/IsaacLab/) 2.x, then:
 
 ```bash
-git clone https://github.com/BhumipatNgamphueak/cts_rma_project.git teacher-student-go2
-cd teacher-student-go2
+git clone https://github.com/BhumipatNgamphueak/teacher-student-locomotion-go2.git
+cd teacher-student-locomotion-go2
 conda activate env_isaaclab
 export ISAACLAB=/path/to/IsaacLab/isaaclab.sh
 
